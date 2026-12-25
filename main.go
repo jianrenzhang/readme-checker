@@ -42,6 +42,9 @@ func main() {
 		log.Fatal(err)
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.Handle("GET /", http.FileServerFS(web))
 	gate := make(chan struct{}, 1)
 	mux.HandleFunc("POST /api/check", func(w http.ResponseWriter, r *http.Request) {

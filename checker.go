@@ -143,6 +143,10 @@ func check(ctx context.Context, input string, network bool) (Report, error) {
 	}
 	defer os.RemoveAll(temp)
 	dir := filepath.Join(temp, "source")
+	cacheDir := filepath.Join(temp, "cache")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		return report, err
+	}
 	cloneCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
 	clone := exec.CommandContext(cloneCtx, "git", "-c", "credential.helper=", "-c", "core.askPass=", "clone", "--depth", "1", "--single-branch", "https://github.com/"+repo+".git", dir)
@@ -202,7 +206,7 @@ func check(ctx context.Context, input string, network bool) (Report, error) {
 			report.Steps = append(report.Steps, Step{Command: line, Status: "skipped", Output: "前一步依赖下载需要联网，后续步骤暂不运行。"})
 			continue
 		}
-		step := runSandbox(ctx, dir, report.Project, args, network)
+		step := runSandbox(ctx, dir, cacheDir, report.Project, args, network)
 		if step.Status == "blocked" {
 			dependencyBlocked = true
 		}
@@ -228,7 +232,7 @@ func check(ctx context.Context, input string, network bool) (Report, error) {
 	return report, nil
 }
 
-func runSandbox(parent context.Context, dir, project string, args []string, network bool) Step {
+func runSandbox(parent context.Context, dir, cacheDir, project string, args []string, network bool) Step {
 	step := Step{Command: strings.Join(args, " "), Status: "failed"}
 	_, image := projectType(dir)
 	if image == "" {
@@ -244,7 +248,7 @@ func runSandbox(parent context.Context, dir, project string, args []string, netw
 	if network {
 		netMode = "bridge"
 	}
-	dockerArgs := []string{"run", "--rm", "--name", name, "--network", netMode, "--memory", "768m", "--cpus", "1", "--pids-limit", "128", "--security-opt", "no-new-privileges", "--cap-drop", "ALL", "--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=256m", "-e", "HOME=/tmp", "-e", "GOPATH=/tmp/gopath", "-e", "GOCACHE=/tmp/go-cache", "-e", "npm_config_cache=/tmp/npm-cache", "-e", "PIP_CACHE_DIR=/tmp/pip-cache", "-v", dir + ":/workspace:rw", "-w", "/workspace", image}
+	dockerArgs := []string{"run", "--rm", "--name", name, "-u", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--network", netMode, "--memory", "1536m", "--cpus", "1", "--pids-limit", "128", "--security-opt", "no-new-privileges", "--cap-drop", "ALL", "--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=512m", "-e", "HOME=/tmp", "-e", "GOPATH=/cache/gopath", "-e", "GOCACHE=/cache/go-cache", "-e", "npm_config_cache=/cache/npm-cache", "-e", "PIP_CACHE_DIR=/cache/pip-cache", "-v", cacheDir + ":/cache:rw", "-v", dir + ":/workspace:rw", "-w", "/workspace", image}
 	dockerArgs = append(dockerArgs, args...)
 	cmd := exec.CommandContext(ctx, "docker", dockerArgs...)
 	output, err := cmd.CombinedOutput()
